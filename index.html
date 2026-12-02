@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>N20 双摇杆遥控器</title>
+    <!-- 引入 MQTT 和 摇杆库 -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.2/dist/nipplejs.min.js"></script>
+    <style>
+        body {
+            margin: 0; padding: 0;
+            background-color: #1e1e1e; /* 深色护眼背景 */
+            color: #fff; font-family: sans-serif;
+            overflow: hidden; /* 禁止滑动 */
+            touch-action: none; /* 禁止浏览器默认的触摸手势 */
+        }
+        /* 顶部状态栏 */
+        #status-bar {
+            position: absolute; top: 0; left: 0; width: 100%; height: 40px;
+            background: #333; display: flex; align-items: center; justify-content: space-between;
+            padding: 0 15px; box-sizing: border-box; font-size: 14px;
+        }
+        .status-dot { width: 10px; height: 10px; border-radius: 50%; background: red; margin-right: 5px; }
+        .status-dot.connected { background: #00ff00; }
+        /* 摇杆区域 */
+        #left-zone, #right-zone {
+            position: absolute; bottom: 20px; width: 150px; height: 150px;
+            background: rgba(255, 255, 255, 0.05); border-radius: 50%;
+            border: 2px dashed #555;
+        }
+        #left-zone { left: 20px; }
+        #right-zone { right: 20px; }
+    </style>
+</head>
+<body>
+
+    <!-- 状态栏 -->
+    <div id="status-bar">
+        <div style="display:flex; align-items:center;">
+            <div id="conn-dot" class="status-dot"></div>
+            <span id="conn-text">未连接</span>
+        </div>
+        <div id="data-display">L: 0,0 | R: 0,0</div>
+    </div>
+
+    <!-- 双摇杆区域 -->
+    <div id="left-zone"></div>
+    <div id="right-zone"></div>
+
+    <script>
+        // ================= 配置区 =================
+        // 【必改】把这里的 IP 换成你运行 EMQX 的电脑局域网 IP
+     // ================= 配置区 =================
+// 使用截图里的公网地址，注意前面是 wss:// 且端口是 8084
+const EMQX_DOMAIN = 'i0191f37.ala.cn-hangzhou.emqxsl.cn'; 
+const MQTT_TOPIC = 'robot/control/joystick';
+
+// 如果你在 EMQX 后台设置了用户名和密码，需要在这里加上
+const MQTT_OPTIONS = {
+    clientId: 'web_remote_' + Math.random().toString(16).substr(2, 8),
+    username: 'html',
+     password: '123456'
+};
+// ==========================================
+
+// 1. 连接 MQTT (注意这里是 wss://)
+const client = mqtt.connect(`wss://${EMQX_DOMAIN}:8084/mqtt`, MQTT_OPTIONS);
+        // ==========================================
+
+        const connDot = document.getElementById('conn-dot');
+        const connText = document.getElementById('conn-text');
+
+        client.on('connect', () => {
+            connDot.classList.add('connected');
+            connText.innerText = '已连接';
+        });
+
+        client.on('close', () => {
+            connDot.classList.remove('connected');
+            connText.innerText = '断开连接';
+        });
+
+        // 2. 初始化双摇杆
+        const leftZone = document.getElementById('left-zone');
+        const rightZone = document.getElementById('right-zone');
+
+        const leftJoystick = nipplejs.create({
+            zone: leftZone,
+            mode: 'static',
+            position: { left: '50%', top: '50%' },
+            color: '#00ff00',
+            size: 100
+        });
+
+        const rightJoystick = nipplejs.create({
+            zone: rightZone,
+            mode: 'static',
+            position: { left: '50%', top: '50%' },
+            color: '#00ff00',
+            size: 100
+        });
+
+        // 3. 记录摇杆数据 (x,y 范围 -1 到 1)
+        let leftData = { x: 0, y: 0 };
+        let rightData = { x: 0, y: 0 };
+        const dataDisplay = document.getElementById('data-display');
+
+        leftJoystick.on('move', (evt, data) => {
+            if (data.vector) {
+                leftData.x = data.vector.x.toFixed(2);
+                leftData.y = data.vector.y.toFixed(2);
+            }
+        });
+        leftJoystick.on('end', () => { leftData = { x: 0, y: 0 }; });
+
+        rightJoystick.on('move', (evt, data) => {
+            if (data.vector) {
+                rightData.x = data.vector.x.toFixed(2);
+                rightData.y = data.vector.y.toFixed(2);
+            }
+        });
+        rightJoystick.on('end', () => { rightData = { x: 0, y: 0 }; });
+
+        // 4. 定时发送数据 (每 100ms 发送一次，防止消息洪泛)
+        setInterval(() => {
+            // 更新屏幕显示
+            dataDisplay.innerText = `L: ${leftData.x},${leftData.y} | R: ${rightData.x},${rightData.y}`;
+            
+            if (client.connected) {
+                const payload = JSON.stringify({ left: leftData, right: rightData });
+                client.publish(MQTT_TOPIC, payload);
+            }
+        }, 100);
+
+    </script>
+</body>
+</html>
