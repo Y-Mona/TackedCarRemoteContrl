@@ -1,138 +1,420 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>N20 双摇杆遥控器</title>
-    <!-- 引入 MQTT 和 摇杆库 -->
-    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.2/dist/nipplejs.min.js"></script>
-    <style>
-        body {
-            margin: 0; padding: 0;
-            background-color: #1e1e1e; /* 深色护眼背景 */
-            color: #fff; font-family: sans-serif;
-            overflow: hidden; /* 禁止滑动 */
-            touch-action: none; /* 禁止浏览器默认的触摸手势 */
-        }
-        /* 顶部状态栏 */
-        #status-bar {
-            position: absolute; top: 0; left: 0; width: 100%; height: 40px;
-            background: #333; display: flex; align-items: center; justify-content: space-between;
-            padding: 0 15px; box-sizing: border-box; font-size: 14px;
-        }
-        .status-dot { width: 10px; height: 10px; border-radius: 50%; background: red; margin-right: 5px; }
-        .status-dot.connected { background: #00ff00; }
-        /* 摇杆区域 */
-        #left-zone, #right-zone {
-            position: absolute; bottom: 20px; width: 150px; height: 150px;
-            background: rgba(255, 255, 255, 0.05); border-radius: 50%;
-            border: 2px dashed #555;
-        }
-        #left-zone { left: 20px; }
-        #right-zone { right: 20px; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#080b10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>N20 双摇杆遥控器</title>
+
+<!-- MQTT & 摇杆库 -->
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.2/dist/nipplejs.min.js"></script>
+
+<style>
+    :root{
+        --bg:#080b10;
+        --line:rgba(255,255,255,.09);
+        --text:#e6f1f5;
+        --muted:#6b7f8a;
+        --danger:#f43f5e;
+    }
+
+    *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+    html,body{ margin:0; height:100%; overflow:hidden; }
+
+    body{
+        background:
+            radial-gradient(70% 45% at 15% 0%, rgba(34,211,238,.10), transparent 65%),
+            radial-gradient(60% 45% at 90% 100%, rgba(52,211,153,.09), transparent 65%),
+            var(--bg);
+        color:var(--text);
+        font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+        touch-action:none;
+        user-select:none; -webkit-user-select:none;
+        -webkit-font-smoothing:antialiased;
+    }
+
+    .app{
+        height:100vh; height:100dvh;
+        display:flex; flex-direction:column; gap:10px;
+        padding:
+            calc(env(safe-area-inset-top,0px) + 10px)
+            calc(env(safe-area-inset-right,0px) + 12px)
+            calc(env(safe-area-inset-bottom,0px) + 10px)
+            calc(env(safe-area-inset-left,0px) + 12px);
+    }
+
+    /* 顶栏 */
+    .topbar{
+        display:flex; align-items:center; justify-content:space-between;
+        padding:9px 14px; border-radius:14px;
+        background:linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02));
+        border:1px solid var(--line);
+        backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+        box-shadow:0 8px 24px rgba(0,0,0,.35);
+    }
+    .brand{
+        font-size:14px; font-weight:700; letter-spacing:.16em;
+        background:linear-gradient(90deg,#7cf9ff,#34d399);
+        -webkit-background-clip:text; background-clip:text; color:transparent;
+    }
+    .brand small{
+        font-size:10px; font-weight:400; letter-spacing:.08em;
+        color:var(--muted); -webkit-text-fill-color:var(--muted); margin-left:6px;
+    }
+    .conn{ display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); }
+    .dot{
+        width:8px; height:8px; border-radius:50%;
+        background:var(--danger); box-shadow:0 0 8px var(--danger);
+        transition:background .2s, box-shadow .2s;
+    }
+    .dot.on{ background:#34d399; box-shadow:0 0 10px #34d399; animation:pulse 1.8s ease-in-out infinite; }
+    .dot.wait{ background:#fbbf24; box-shadow:0 0 8px #fbbf24; animation:pulse .9s ease-in-out infinite; }
+    @keyframes pulse{ 50%{ opacity:.4; } }
+
+    /* 摇杆区 */
+    .stage{
+        flex:1; min-height:0;
+        display:flex; align-items:center; justify-content:center;
+        gap:clamp(8px, 6vw, 70px);
+    }
+
+    .stick-card{
+        --c:34,211,238;
+        --z:clamp(104px, min(38vw, 36vh), 180px);
+        display:flex; flex-direction:column; align-items:center; gap:10px;
+    }
+    .stick-card[data-side="right"]{ --c:52,211,153; }
+
+    .stick-head{ display:flex; flex-direction:column; align-items:center; gap:3px; }
+    .name{ font-size:10px; letter-spacing:.32em; color:var(--muted); }
+    .val{
+        font-family:ui-monospace,Menlo,Consolas,monospace;
+        font-size:13px; font-variant-numeric:tabular-nums;
+        color:rgba(var(--c),1);
+        text-shadow:0 0 14px rgba(var(--c),.55);
+    }
+
+    .zone{
+        position:relative;
+        width:var(--z); height:var(--z);
+        border-radius:50%;
+        overflow:hidden;
+        touch-action:none;
+        background:
+            radial-gradient(circle,
+                rgba(var(--c),.16) 0%,
+                rgba(var(--c),.05) 45%,
+                rgba(255,255,255,.02) 70%,
+                transparent 72%);
+        box-shadow:
+            inset 0 0 30px rgba(var(--c),.16),
+            0 0 0 1px rgba(var(--c),.22),
+            0 12px 30px rgba(0,0,0,.55);
+        transition:box-shadow .2s;
+    }
+    .zone.active{
+        box-shadow:
+            inset 0 0 46px rgba(var(--c),.28),
+            0 0 0 1px rgba(var(--c),.55),
+            0 0 26px rgba(var(--c),.28),
+            0 12px 30px rgba(0,0,0,.55);
+    }
+    .zone::before{
+        content:''; position:absolute; inset:-1px; border-radius:50%;
+        background:repeating-conic-gradient(from 0deg,
+            rgba(255,255,255,.45) 0deg .7deg, transparent .7deg 15deg);
+        -webkit-mask:radial-gradient(circle closest-side, transparent 0 84%, #000 85% 92%, transparent 93%);
+        mask:radial-gradient(circle closest-side, transparent 0 84%, #000 85% 92%, transparent 93%);
+        opacity:.45; pointer-events:none;
+    }
+    .zone::after{
+        content:''; position:absolute; inset:0; border-radius:50%; pointer-events:none;
+        background:
+            linear-gradient(to right, transparent calc(50% - .5px), rgba(255,255,255,.07) 50%, transparent calc(50% + .5px)),
+            linear-gradient(to bottom, transparent calc(50% - .5px), rgba(255,255,255,.07) 50%, transparent calc(50% + .5px));
+    }
+
+    .zone .nipple .back{
+        background:radial-gradient(circle at 50% 50%,
+            rgba(var(--c),.24), rgba(var(--c),.03) 72%) !important;
+        border:1px solid rgba(var(--c),.35);
+        box-shadow:inset 0 0 20px rgba(var(--c),.28) !important;
+    }
+    .zone .nipple .front{
+        background:radial-gradient(circle at 35% 30%, #ffffff, rgba(var(--c),1) 45%, #0b4b57 100%) !important;
+        box-shadow:
+            0 0 22px rgba(var(--c),.85),
+            0 0 6px rgba(255,255,255,.85) inset !important;
+    }
+
+    /* 轴指示条 */
+    .axes{ width:var(--z); display:flex; flex-direction:column; gap:6px; }
+    .axis{ display:flex; align-items:center; gap:7px; }
+    .axis .k{
+        width:10px; font-size:10px; color:var(--muted);
+        font-family:ui-monospace,Menlo,monospace;
+    }
+    .track{
+        position:relative; flex:1; height:4px; border-radius:3px;
+        background:rgba(255,255,255,.07);
+    }
+    .track::before{
+        content:''; position:absolute; left:50%; top:-3px; bottom:-3px;
+        width:1px; background:rgba(255,255,255,.18);
+    }
+    .track b{
+        position:absolute; top:50%; left:50%;
+        width:8px; height:8px; border-radius:50%;
+        background:rgba(var(--c),1);
+        box-shadow:0 0 10px rgba(var(--c),.85);
+        transform:translate(-50%,-50%);
+        transition:left .06s linear;
+    }
+
+    /* 底部 */
+    .actions{ display:flex; align-items:center; justify-content:center; gap:14px; }
+    .stop{
+        appearance:none; cursor:pointer;
+        padding:11px 30px; border-radius:12px;
+        font-size:13px; font-weight:700; letter-spacing:.1em;
+        color:#ffe3e8;
+        border:1px solid rgba(244,63,94,.55);
+        background:linear-gradient(180deg, rgba(244,63,94,.32), rgba(244,63,94,.10));
+        box-shadow:0 0 20px rgba(244,63,94,.22), inset 0 1px 0 rgba(255,255,255,.14);
+        transition:transform .08s ease, box-shadow .2s;
+    }
+    .stop:active{
+        transform:scale(.955);
+        box-shadow:0 0 32px rgba(244,63,94,.55), inset 0 1px 0 rgba(255,255,255,.14);
+    }
+    .hint{
+        font-size:11px; color:#5d707b;
+        font-family:ui-monospace,Menlo,monospace;
+        font-variant-numeric:tabular-nums;
+    }
+</style>
 </head>
 <body>
 
-    <!-- 状态栏 -->
-    <div id="status-bar">
-        <div style="display:flex; align-items:center;">
-            <div id="conn-dot" class="status-dot"></div>
-            <span id="conn-text">未连接</span>
+<div class="app">
+
+    <header class="topbar">
+        <div class="brand">N20 <small>双摇杆遥控</small></div>
+        <div class="conn">
+            <span class="dot" id="conn-dot"></span>
+            <span id="conn-text">连接中…</span>
         </div>
-        <div id="data-display">L: 0,0 | R: 0,0</div>
-    </div>
+    </header>
 
-    <!-- 双摇杆区域 -->
-    <div id="left-zone"></div>
-    <div id="right-zone"></div>
+    <main class="stage">
+        <section class="stick-card" data-side="left">
+            <div class="stick-head">
+                <span class="name">左摇杆</span>
+                <span class="val" id="l-val">+0 / +0</span>
+            </div>
+            <div class="zone" id="left-zone"></div>
+            <div class="axes">
+                <div class="axis"><span class="k">X</span><div class="track"><b id="lx-dot"></b></div></div>
+                <div class="axis"><span class="k">Y</span><div class="track"><b id="ly-dot"></b></div></div>
+            </div>
+        </section>
 
-    <script>
-        // ================= 配置区 =================
-        // 【必改】把这里的 IP 换成你运行 EMQX 的电脑局域网 IP
-     // ================= 配置区 =================
-// 使用截图里的公网地址，注意前面是 wss:// 且端口是 8084
-const EMQX_DOMAIN = 'i0191f37.ala.cn-hangzhou.emqxsl.cn'; 
-const MQTT_TOPIC = 'car_subscribe';
+        <section class="stick-card" data-side="right">
+            <div class="stick-head">
+                <span class="name">右摇杆</span>
+                <span class="val" id="r-val">+0 / +0</span>
+            </div>
+            <div class="zone" id="right-zone"></div>
+            <div class="axes">
+                <div class="axis"><span class="k">X</span><div class="track"><b id="rx-dot"></b></div></div>
+                <div class="axis"><span class="k">Y</span><div class="track"><b id="ry-dot"></b></div></div>
+            </div>
+        </section>
+    </main>
 
-// 如果你在 EMQX 后台设置了用户名和密码，需要在这里加上
+    <footer class="actions">
+        <button class="stop" id="stop-btn">急停归零</button>
+        <span class="hint" id="tx-info">--</span>
+    </footer>
+
+</div>
+
+<script>
+/* =========================================================
+   配置区
+   ========================================================= */
+const EMQX_DOMAIN  = 'i0191f37.ala.cn-hangzhou.emqxsl.cn';
+const MQTT_TOPIC   = 'car_subscribe';
+
 const MQTT_OPTIONS = {
-    clientId: 'web_remote_' + Math.random().toString(16).substr(2, 8),
+    clientId: 'web_remote_' + Math.random().toString(16).slice(2, 10),
     username: 'html',
-     password: '123456'
+    password: '123456',
+    keepalive: 30,
+    reconnectPeriod: 2000,
+    connectTimeout: 8000,
+    clean: true
 };
-// ==========================================
+/* ========================================================= */
 
-// 1. 连接 MQTT (注意这里是 wss://)
+/* 数值范围：-100 ~ +100 */
+const RANGE = 100;
+/* 数值 -> 百分比位置（-100~100 映射到 5%~95%） */
+const toPercent = v => 50 + (v / RANGE) * 45;
+
+/* ---------- 1. MQTT 连接 ---------- */
 const client = mqtt.connect(`wss://${EMQX_DOMAIN}:8084/mqtt`, MQTT_OPTIONS);
-        // ==========================================
 
-        const connDot = document.getElementById('conn-dot');
-        const connText = document.getElementById('conn-text');
+const connDot  = document.getElementById('conn-dot');
+const connText = document.getElementById('conn-text');
 
-        client.on('connect', () => {
-            connDot.classList.add('connected');
-            connText.innerText = '已连接';
-        });
+function setConn(state, text){
+    connDot.className = 'dot' + (state === 'on' ? ' on' : state === 'wait' ? ' wait' : '');
+    connText.textContent = text;
+}
 
-        client.on('close', () => {
-            connDot.classList.remove('connected');
-            connText.innerText = '断开连接';
-        });
+client.on('connect',   () => setConn('on',   '已连接'));
+client.on('reconnect', () => setConn('wait', '重连中…'));
+client.on('close',     () => setConn('off',  '已断开'));
+client.on('offline',   () => setConn('off',  '已离线'));
+client.on('error',  e => { console.warn('[MQTT]', e); setConn('off', '连接错误'); });
 
-        // 2. 初始化双摇杆
-        const leftZone = document.getElementById('left-zone');
-        const rightZone = document.getElementById('right-zone');
 
-        const leftJoystick = nipplejs.create({
-            zone: leftZone,
-            mode: 'static',
-            position: { left: '50%', top: '50%' },
-            color: '#00ff00',
-            size: 100
-        });
+/* ---------- 2. 双摇杆（数值为 -100~100 整数） ---------- */
+const leftZone  = document.getElementById('left-zone');
+const rightZone = document.getElementById('right-zone');
 
-        const rightJoystick = nipplejs.create({
-            zone: rightZone,
-            mode: 'static',
-            position: { left: '50%', top: '50%' },
-            color: '#00ff00',
-            size: 100
-        });
+const leftData  = { x: 0, y: 0 };   // 均为 Number 类型
+const rightData = { x: 0, y: 0 };   // 均为 Number 类型
 
-        // 3. 记录摇杆数据 (x,y 范围 -1 到 1)
-        let leftData = { x: 0, y: 0 };
-        let rightData = { x: 0, y: 0 };
-        const dataDisplay = document.getElementById('data-display');
+let leftStick = null, rightStick = null;
 
-        leftJoystick.on('move', (evt, data) => {
-            if (data.vector) {
-                leftData.x = data.vector.x.toFixed(2);
-                leftData.y = data.vector.y.toFixed(2);
-            }
-        });
-        leftJoystick.on('end', () => { leftData = { x: 0, y: 0 }; });
+function makeOptions(zone){
+    const rect = zone.getBoundingClientRect();
+    const size = Math.round(Math.max(56, Math.min(rect.width, rect.height) * 0.62));
+    return {
+        zone,
+        mode: 'static',
+        position: { left: '50%', top: '50%' },
+        color: '#22d3ee',
+        size,
+        threshold: 0.03,
+        fadeTime: 120,
+        restOpacity: 0.7,
+        restJoystick: true
+    };
+}
 
-        rightJoystick.on('move', (evt, data) => {
-            if (data.vector) {
-                rightData.x = data.vector.x.toFixed(2);
-                rightData.y = data.vector.y.toFixed(2);
-            }
-        });
-        rightJoystick.on('end', () => { rightData = { x: 0, y: 0 }; });
+function bindStick(stick, zone, data){
+    stick.on('start', () => zone.classList.add('active'));
+    stick.on('move', (evt, d) => {
+        if (d && d.vector){
+            // 关键：vector 为 -1~1，乘以 100 并四舍五入成整数数值
+            data.x = Math.round(d.vector.x * RANGE);
+            data.y = Math.round(d.vector.y * RANGE);
+        }
+    });
+    stick.on('end', () => {
+        data.x = 0; data.y = 0;
+        zone.classList.remove('active');
+    });
+}
 
-        // 4. 定时发送数据 (每 100ms 发送一次，防止消息洪泛)
-        setInterval(() => {
-            // 更新屏幕显示
-            dataDisplay.innerText = `L: ${leftData.x},${leftData.y} | R: ${rightData.x},${rightData.y}`;
-            
-            if (client.connected) {
-                const payload = JSON.stringify({ left: leftData, right: rightData });
-                client.publish(MQTT_TOPIC, payload);
-            }
-        }, 100);
+function buildSticks(){
+    if (leftStick){  leftStick.destroy();  leftStick = null;  }
+    if (rightStick){ rightStick.destroy(); rightStick = null; }
 
-    </script>
+    leftData.x = leftData.y = 0;
+    rightData.x = rightData.y = 0;
+    leftZone.classList.remove('active');
+    rightZone.classList.remove('active');
+
+    leftStick  = nipplejs.create(makeOptions(leftZone));
+    rightStick = nipplejs.create(makeOptions(rightZone));
+
+    bindStick(leftStick,  leftZone,  leftData);
+    bindStick(rightStick, rightZone, rightData);
+}
+
+buildSticks();
+
+let resizeTimer = null;
+function onResize(){
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(buildSticks, 220);
+}
+window.addEventListener('resize', onResize);
+window.addEventListener('orientationchange', onResize);
+
+
+/* ---------- 3. 数据展示 ---------- */
+const lVal    = document.getElementById('l-val');
+const rVal    = document.getElementById('r-val');
+const lxDot   = document.getElementById('lx-dot');
+const lyDot   = document.getElementById('ly-dot');
+const rxDot   = document.getElementById('rx-dot');
+const ryDot   = document.getElementById('ry-dot');
+const txInfo  = document.getElementById('tx-info');
+
+let sentCount = 0;
+
+/* 整数显示：+50 / -30 / +0 */
+const fmt   = v => (v >= 0 ? '+' : '') + v;
+const place = (el, v) => { el.style.left = toPercent(v) + '%'; };
+
+function render(){
+    lVal.textContent = fmt(leftData.x)  + ' / ' + fmt(leftData.y);
+    rVal.textContent = fmt(rightData.x) + ' / ' + fmt(rightData.y);
+
+    place(lxDot, leftData.x);  place(lyDot, leftData.y);
+    place(rxDot, rightData.x); place(ryDot, rightData.y);
+
+    txInfo.textContent = client.connected ? ('已发送 ' + sentCount) : '未发送';
+}
+
+
+/* ---------- 4. 定时发送（100ms） ---------- */
+setInterval(() => {
+    render();
+
+    if (client.connected){
+        // leftData / rightData 内为 Number，JSON 中即为数字（无引号）
+        client.publish(
+            MQTT_TOPIC,
+            JSON.stringify({ left: leftData, right: rightData }),
+            { qos: 0 }
+        );
+        sentCount++;
+    }
+}, 100);
+
+
+/* ---------- 5. 急停归零 ---------- */
+document.getElementById('stop-btn').addEventListener('click', () => {
+    leftData.x  = leftData.y  = 0;
+    rightData.x = rightData.y = 0;
+
+    if (client.connected){
+        client.publish(
+            MQTT_TOPIC,
+            JSON.stringify({ left: { x: 0, y: 0 }, right: { x: 0, y: 0 } }),
+            { qos: 0 }
+        );
+    }
+    render();
+
+    if (navigator.vibrate) navigator.vibrate(30);
+});
+
+
+/* ---------- 6. 手势防护 ---------- */
+document.addEventListener('gesturestart',  e => e.preventDefault());
+document.addEventListener('contextmenu',   e => e.preventDefault());
+document.addEventListener('dblclick',      e => e.preventDefault());
+</script>
 </body>
 </html>
